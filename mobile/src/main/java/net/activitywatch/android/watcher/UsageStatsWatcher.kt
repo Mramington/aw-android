@@ -158,7 +158,7 @@ class UsageStatsWatcher constructor(val context: Context) {
         val usageStats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, 0, Long.MAX_VALUE)
         Log.i(TAG, "usageStats.size=${usageStats.size}")
         for(e in usageStats) {
-            Log.i(TAG, "${e.packageName}: ${e.totalTimeInForeground/1000}")
+            // Local build: do not copy per-app usage into system logs.
         }
     }
 
@@ -179,7 +179,7 @@ class UsageStatsWatcher constructor(val context: Context) {
     // TODO: Maybe return end of event instead of start?
     private fun getLastEventTime(): Instant? {
         val lastEvent = getLastEvent()
-        Log.w(TAG, "Last event: $lastEvent")
+        Log.d(TAG, "Previous event loaded")
 
         return if(lastEvent != null) {
             val timestampString = lastEvent.getString("timestamp")

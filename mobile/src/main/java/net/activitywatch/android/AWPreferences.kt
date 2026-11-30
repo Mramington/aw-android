@@ -78,11 +78,11 @@ class AWPreferences(context: Context) {
     // Sync is off by default; user must explicitly enable it once a sync directory
     // is configured (e.g. via Storage Access Framework).
     fun isSyncEnabled(): Boolean {
-        return sharedPreferences.getBoolean("syncEnabled", false)
+        return false // Local build: sync disabled in source.
     }
 
     fun setSyncEnabled(enabled: Boolean) {
-        sharedPreferences.edit().putBoolean("syncEnabled", enabled).apply()
+        sharedPreferences.edit().putBoolean("syncEnabled", false).apply()
     }
 
     // SAF URI for the user-chosen sync directory (content:// URI string, or null if not configured).

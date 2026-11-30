@@ -1,0 +1,351 @@
+diff --git a/index.html b/index.html
+index 8c2c7d5..523f1c3 100644
+--- a/index.html
++++ b/index.html
+@@ -6,7 +6,7 @@
+     <link rel="icon" type="image/png" href="/logo.png">
+     <meta name="viewport" content="width=device-width,initial-scale=1.0">
+     <!-- Verify with https://csp-evaluator.withgoogle.com/ -->
+-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' <%= htmlWebpackPlugin.options.templateParameters.cspDefaultSrc %> https://api.github.com/repos/ActivityWatch/activitywatch/releases/latest; connect-src 'self' <%= htmlWebpackPlugin.options.templateParameters.cspDefaultSrc %> https://api.github.com/repos/ActivityWatch/activitywatch/releases/latest https://api.openai.com https://api.anthropic.com; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; script-src 'self' 'unsafe-eval'">
++    <meta http-equiv="Content-Security-Policy" content="default-src 'self' <%= htmlWebpackPlugin.options.templateParameters.cspDefaultSrc %>; connect-src 'self' <%= htmlWebpackPlugin.options.templateParameters.cspDefaultSrc %>; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; script-src 'self' 'unsafe-eval'">
+   </head>
+   <body>
+     <noscript>
+diff --git a/src/App.vue b/src/App.vue
+index 89f692a..a3fffc4 100644
+--- a/src/App.vue
++++ b/src/App.vue
+@@ -6,7 +6,6 @@ div#wrapper(v-if="loaded")
+     div.aw-container.my-sm-3.mb-3.p-3
+       error-boundary
+         user-satisfaction-poll
+-        new-release-notification(v-if="isNewReleaseCheckEnabled")
+         router-view
+ 
+   aw-footer
+@@ -24,7 +23,6 @@ export default {
+   data: function () {
+     return {
+       activityViews: [],
+-      isNewReleaseCheckEnabled: !process.env.VUE_APP_ON_ANDROID,
+       loaded: false,
+     };
+   },
+diff --git a/src/components/Header.vue b/src/components/Header.vue
+index 2972a82..70c9be4 100644
+--- a/src/components/Header.vue
++++ b/src/components/Header.vue
+@@ -57,9 +57,6 @@ mixin navTools(desktop)
+     b-dropdown-item(to="/billing")
+       icon(name="dollar-sign")
+       | {{ $t('ui.header.billableHours') }}
+-    b-dropdown-item(to="/analysis/activity" v-if="devmode")
+-      icon(name="robot")
+-      | {{ $t('nav.aiSummary') }}
+     b-dropdown-item(to="/trends" v-if="devmode")
+       icon(name="chart-line")
+       | {{ $t('nav.trends') }}
+diff --git a/src/components/NewReleaseNotification.vue b/src/components/NewReleaseNotification.vue
+index 1abf98d..bfd808e 100644
+--- a/src/components/NewReleaseNotification.vue
++++ b/src/components/NewReleaseNotification.vue
+@@ -1,153 +1,5 @@
+-<template lang="pug">
+-  div
+-    b-alert(v-if="isVisible", variant="info", show)
+-      | {{ $t('ui.release.newAvailable', { version: latestVersion }) }}
+-      | #[a(href="https://activitywatch.net/downloads/" target="_blank" class="alert-link") {{ $t('ui.release.download') }}],
+-      | {{ $t('ui.release.disablePrefix') }} #[a(href="javascript:void(0);" class="alert-link" @click="disableCheck") {{ $t('ui.release.disable') }}]
+-      | {{ $t('ui.release.disableSuffix') }}
+-      button(type="button", class="close", @click="isVisible=false") &times;
+-
+-    b-alert(v-if="isFollowUpVisible", variant="success", show)
+-      | {{ $t('ui.release.disabled') }}
+-      | #[router-link(to="/settings" class="alert-link" @click.native="isFollowUpVisible=false") {{ $t('ui.release.settingsPage') }}].
+-      button(type="button", class="close", @click="isFollowUpVisible=false") &times;
+-</template>
+-
++<template><span /></template>
+ <script lang="ts">
+-import axios from 'axios';
+-import moment from 'moment';
+-import semver from 'semver';
+-import { mapState } from 'pinia';
+-
+-import { useSettingsStore, LONG_BACKOFF_PERIOD, SHORT_BACKOFF_PERIOD } from '~/stores/settings';
+-import { getClient } from '~/util/awclient';
+-
+-// After reminding the user every SHORT_BACKOFF_PERIOD days for BACKOFF_THRESHOLD times, switch to LONG_BACKOFF_PERIOD
+-const BACKOFF_THRESHOLD = 5;
+-
+-export default {
+-  name: 'new-release-notification',
+-  data() {
+-    return {
+-      isVisible: false,
+-      isFollowUpVisible: false,
+-      isSaving: false,
+-      currentVersion: null,
+-      latestVersion: null,
+-      latestVersionDate: null,
+-      // The following constants can be used in other files, such as ReleaseNotificationSettings.vue
+-      SHORT_BACKOFF_PERIOD: SHORT_BACKOFF_PERIOD,
+-      LONG_BACKOFF_PERIOD: LONG_BACKOFF_PERIOD,
+-    };
+-  },
+-  computed: {
+-    ...mapState(useSettingsStore, { data: 'newReleaseCheckData' }),
+-  },
+-  async mounted() {
+-    const settings = useSettingsStore();
+-    try {
+-      await settings.ensureLoaded();
+-    } catch (err) {
+-      console.error('Unable to load release notification settings:', err);
+-      return;
+-    }
+-    // Persist the initial deadline once, rather than moving it on every page load.
+-    if (!settings._storedKeys.includes('newReleaseCheckData')) {
+-      if (!(await this.saveData({ ...this.data }))) return;
+-    }
+-    if (this.data && (!this.data.isEnabled || moment() < moment(this.data.nextCheckTime))) return;
+-
+-    await this.retrieveCurrentVersion();
+-    await this.retrieveLatestVersion();
+-    const isVisible = this.getHasNewRelease() && this.getReleaseIsReady();
+-
+-    let data;
+-    if (isVisible && this.data) {
+-      const _timesChecked = Math.min(this.data.timesChecked + 1, BACKOFF_THRESHOLD);
+-      const _howOftenToCheck =
+-        _timesChecked > BACKOFF_THRESHOLD - 1 ? LONG_BACKOFF_PERIOD : SHORT_BACKOFF_PERIOD;
+-      data = {
+-        isEnabled: true,
+-        nextCheckTime: moment().add(_howOftenToCheck, 'seconds'),
+-        howOftenToCheck: _howOftenToCheck,
+-        timesChecked: _timesChecked,
+-      };
+-    } else {
+-      data = {
+-        isEnabled: true,
+-        nextCheckTime: moment().add(SHORT_BACKOFF_PERIOD, 'seconds'),
+-        howOftenToCheck: SHORT_BACKOFF_PERIOD,
+-        timesChecked: isVisible ? 1 : 0,
+-      };
+-    }
+-    if (await this.saveData(data)) this.isVisible = isVisible;
+-  },
+-  methods: {
+-    async saveData(data) {
+-      if (this.isSaving) return false;
+-      const settings = useSettingsStore();
+-      const previous = { ...settings.newReleaseCheckData };
+-      this.isSaving = true;
+-      try {
+-        await settings.update({ newReleaseCheckData: data });
+-        return true;
+-      } catch (err) {
+-        settings.$patch(state => {
+-          state.newReleaseCheckData = previous;
+-        });
+-        console.error('Unable to save release notification settings:', err);
+-        return false;
+-      } finally {
+-        this.isSaving = false;
+-      }
+-    },
+-    async retrieveCurrentVersion() {
+-      try {
+-        const response = await getClient().getInfo();
+-        this.currentVersion = this.cleanVersionTag(response.version);
+-      } catch (err) {
+-        console.error('unable to connect to aw-server: ', err);
+-      }
+-    },
+-    async retrieveLatestVersion() {
+-      try {
+-        const response = await axios.get(
+-          'https://api.github.com/repos/ActivityWatch/activitywatch/releases/latest'
+-        );
+-        this.latestVersion = this.cleanVersionTag(response.data.tag_name);
+-        this.latestVersionDate = moment(response.data.published_at);
+-      } catch (err) {
+-        console.error('unable to connect to GitHub API to check for latest version: ', err);
+-      }
+-    },
+-    cleanVersionTag(tag) {
+-      tag = tag.trim();
+-
+-      // Remove the build metadata if it exists, e.g. 'v0.8.dev+c6433ea'
+-      const plus_idx = tag.indexOf('+');
+-      tag = tag.substring(0, plus_idx != -1 ? plus_idx : tag.length);
+-      // Remove server type if it exists, e.g. 'v0.8.0 (rust)'
+-      const space_idx = tag.indexOf(' ');
+-      tag = tag.substring(0, space_idx != -1 ? space_idx : tag.length);
+-
+-      return semver.valid(tag);
+-    },
+-    getHasNewRelease() {
+-      // Null version means format was invalid, so fail silently and not show reminder
+-      if (this.currentVersion && this.latestVersion)
+-        return semver.lt(this.currentVersion, this.latestVersion);
+-      return false;
+-    },
+-    getReleaseIsReady() {
+-      // Want to make sure that the latest release is out for a week to make sure it's well tested
+-      if (this.latestVersionDate) return moment() >= this.latestVersionDate.add(7, 'days');
+-      return false;
+-    },
+-    async disableCheck() {
+-      if (!(await this.saveData({ ...this.data, isEnabled: false }))) return;
+-      this.isVisible = false;
+-      this.isFollowUpVisible = true;
+-    },
+-  },
+-};
++// Local build: no release checks or updater network code.
++export default {};
+ </script>
+diff --git a/src/route.ts b/src/route.ts
+index 94708fc..2505eba 100644
+--- a/src/route.ts
++++ b/src/route.ts
+@@ -17,7 +17,6 @@ const CategoryBuilder = () => import('./views/settings/CategoryBuilder.vue');
+ const Stopwatch = () => import('./views/Stopwatch.vue');
+ const WorkReport = () => import('./views/WorkReport.vue');
+ const BillingView = () => import('./views/BillingView.vue');
+-const AISummaryView = () => import('./views/AISummaryView.vue');
+ const Alerts = () => import('./views/Alerts.vue');
+ const Search = () => import('./views/Search.vue');
+ const Report = () => import('./views/Report.vue');
+@@ -81,7 +80,6 @@ const router = new VueRouter({
+     { path: '/stopwatch', component: Stopwatch },
+     { path: '/work-report', component: WorkReport },
+     { path: '/billing', component: BillingView },
+-    { path: '/analysis/activity', component: AISummaryView },
+     { path: '/search', component: Search },
+     { path: '/graph', component: Graph },
+     { path: '/dev', component: Dev },
+diff --git a/src/stores/settings.ts b/src/stores/settings.ts
+index 118bb38..4788de5 100644
+--- a/src/stores/settings.ts
++++ b/src/stores/settings.ts
+@@ -140,7 +140,7 @@ export const useSettingsStore = defineStore('settings', {
+     contentWidth: DEFAULT_CONTENT_WIDTH,
+ 
+     newReleaseCheckData: {
+-      isEnabled: true,
++      isEnabled: false,
+       nextCheckTime: moment().add(SHORT_BACKOFF_PERIOD, 'seconds'),
+       howOftenToCheck: SHORT_BACKOFF_PERIOD,
+       timesChecked: 0,
+diff --git a/src/util/aiSummary.ts b/src/util/aiSummary.ts
+index 0322178..a9404cb 100644
+--- a/src/util/aiSummary.ts
++++ b/src/util/aiSummary.ts
+@@ -34,51 +34,6 @@ export function saveLLMConfig(config: Partial<LLMConfig>): void {
+   localStorage.setItem(LS_KEY, JSON.stringify(persistedConfig));
+ }
+ 
+-export async function callLLM(config: LLMConfig, userMessage: string): Promise<string> {
+-  if (!config.apiKey) throw new Error('API key is required');
+-
+-  if (config.provider === 'openai') {
+-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+-      method: 'POST',
+-      headers: {
+-        'Content-Type': 'application/json',
+-        Authorization: `Bearer ${config.apiKey}`,
+-      },
+-      body: JSON.stringify({
+-        model: config.model || 'gpt-4o-mini',
+-        messages: [{ role: 'user', content: userMessage }],
+-        max_tokens: 1024,
+-      }),
+-    });
+-    if (!res.ok) {
+-      const text = await res.text();
+-      throw new Error(`LLM request failed (${res.status}): ${text.slice(0, 200)}`);
+-    }
+-    const data = await res.json();
+-    return data.choices?.[0]?.message?.content ?? '';
+-  }
+-
+-  if (config.provider === 'anthropic') {
+-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+-      method: 'POST',
+-      headers: {
+-        'Content-Type': 'application/json',
+-        'x-api-key': config.apiKey,
+-        'anthropic-version': '2023-06-01',
+-      },
+-      body: JSON.stringify({
+-        model: config.model || 'claude-haiku-4-5-20251001',
+-        max_tokens: 1024,
+-        messages: [{ role: 'user', content: userMessage }],
+-      }),
+-    });
+-    if (!res.ok) {
+-      const text = await res.text();
+-      throw new Error(`LLM request failed (${res.status}): ${text.slice(0, 200)}`);
+-    }
+-    const data = await res.json();
+-    return data.content?.[0]?.text ?? '';
+-  }
+-
+-  throw new Error(`Unknown provider: ${config.provider}`);
++export async function callLLM(_config: LLMConfig, _userMessage: string): Promise<string> {
++  throw new Error('External AI requests are disabled in this local build.');
+ }
+diff --git a/src/views/settings/ReleaseNotificationSettings.vue b/src/views/settings/ReleaseNotificationSettings.vue
+index 121b5aa..0fbff74 100644
+--- a/src/views/settings/ReleaseNotificationSettings.vue
++++ b/src/views/settings/ReleaseNotificationSettings.vue
+@@ -1,32 +1,2 @@
+-<template lang="pug">
+-div
+-  div.d-flex.justify-content-between.align-items-center
+-    div
+-      h5.mb-0 {{ $t('settings.releaseNotification.title') }}
+-    div
+-      b-form-checkbox(v-model="isEnabled" switch)
+-  small.text-muted
+-    | {{ $t('settings.releaseNotification.help') }}
+-</template>
+-
+-<script lang="ts">
+-import { useSettingsStore } from '~/stores/settings';
+-
+-export default {
+-  computed: {
+-    isEnabled: {
+-      get() {
+-        const settingsStore = useSettingsStore();
+-        return settingsStore.newReleaseCheckData.isEnabled;
+-      },
+-      set(value) {
+-        const settingsStore = useSettingsStore();
+-        const data = settingsStore.newReleaseCheckData;
+-        settingsStore.update({
+-          newReleaseCheckData: { ...data, isEnabled: value },
+-        });
+-      },
+-    },
+-  },
+-};
+-</script>
++<template><p>Local build: update checks are disabled in source.</p></template>
++<script lang="ts">export default {};</script>
+diff --git a/vue.config.js b/vue.config.js
+index c35b9ef..3944464 100644
+--- a/vue.config.js
++++ b/vue.config.js
+@@ -9,7 +9,7 @@ const __filename = fileURLToPath(import.meta.url); // get the resolved path to t
+ const __dirname = path.dirname(__filename); // get the name of the directory
+ 
+ // get git info from command line
+-const _COMMIT_HASH = child_process.execSync('git rev-parse --short HEAD').toString().trim();
++const _COMMIT_HASH = '911288b';
+ console.info('Commit hash:', _COMMIT_HASH);
+ 
+ // `make build ON_ANDROID=1` runs `vue-cli-service build --os=android`.

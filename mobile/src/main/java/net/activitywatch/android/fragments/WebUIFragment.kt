@@ -1,6 +1,7 @@
 package net.activitywatch.android.fragments
 
 import android.annotation.SuppressLint
+import net.activitywatch.android.BuildConfig
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -23,6 +24,8 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -458,6 +461,31 @@ class WebUIFragment : Fragment() {
         webView = myWebView
 
         class MyWebViewClient : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
+                val uri = request.url
+                val allowed = isAllowedLocalRequest(uri.toString(), BuildConfig.SERVER_PORT)
+                if (!allowed) {
+                    return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream("Local-only build".toByteArray()))
+                }
+                val path = uri.path.orEmpty()
+                if (path.startsWith("/api/")) return null
+                val asset = path.trimStart('/').ifEmpty { "index.html" }
+                if (asset.contains("..")) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
+                return try {
+                    val mime = when (asset.substringAfterLast('.', "")) {
+                        "html" -> "text/html"
+                        "js" -> "application/javascript"
+                        "css" -> "text/css"
+                        "json" -> "application/json"
+                        "svg" -> "image/svg+xml"
+                        "png" -> "image/png"
+                        "woff" -> "font/woff"
+                        "woff2" -> "font/woff2"
+                        else -> "application/octet-stream"
+                    }
+                    WebResourceResponse(mime, "UTF-8", 200, "OK", mapOf("Content-Security-Policy" to "connect-src 'self'; object-src 'none'"), requireContext().assets.open("local-webui/$asset"))
+                } catch (_: java.io.IOException) { null }
+            }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 reloadPolicy.onPageStarted()
             }
@@ -493,6 +521,8 @@ class WebUIFragment : Fragment() {
                 if (URLUtil.isNetworkUrl(url)) {
                     if (url.startsWith("http://") || url.startsWith("https://")) {
                         if (!isEmbeddedActivityWatchUrl(url)) {
+                            // Local build: only an explicit user gesture may open a website.
+                            if (request?.hasGesture() != true) return true
                             // Open the URL in an external browser
                             val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                             startActivity(i)

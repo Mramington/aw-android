@@ -345,6 +345,8 @@ class SyncInterface(context: Context) {
         mirrorBeforeCallback: Boolean = false,
         syncFn: () -> String
     ) {
+        callback(false, "Sync is disabled in this local build")
+        return
         val executor = Executors.newSingleThreadExecutor()
         activeExecutor = executor
         val handler = Handler(Looper.getMainLooper())

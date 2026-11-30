@@ -43,7 +43,7 @@ class WebWatcher : AccessibilityService() {
 
     private val TAG = "WebWatcher"
     private val bucket_id = "aw-watcher-android-web"
-    private val lastDiagnosticDump = mutableMapOf<String, Long>()
+    private var lastYandexDiagnostic = 0L
 
     @Volatile private var ri : RustInterface? = null
     private var lastWindowId: Int? = null
@@ -82,6 +82,25 @@ class WebWatcher : AccessibilityService() {
         "com.microsoft.emmx" -> extractTextByViewId(event, "com.microsoft.emmx:id/url_bar")
         else -> null
     }?.let(stripProtocol)
+
+    private fun extractYandexPage(packageName: String): YandexPage {
+        val root = rootInActiveWindow ?: return YandexPage(null, null, "no_root")
+        try {
+            if (root.packageName?.toString() != packageName) return YandexPage(null, null, "window_changed")
+            val nodes = mutableListOf<YandexNode>()
+            val wanted = YANDEX_URL_IDS.toSet() + YANDEX_PRIVATE_IDS + YANDEX_EDIT_IDS + "bro_omnibox_collapsed_title"
+            var truncated = false
+            forEachNode(root, onLimit = { truncated = true }) { node, _ ->
+                val id = node.viewIdResourceName.orEmpty()
+                if (id.startsWith("$packageName:id/") && id.substringAfter(":id/") in wanted) {
+                    nodes.add(YandexNode(id, node.text?.toString(), node.isVisibleToUser, node.isEditable && node.isFocused))
+                }
+            }
+            // An incomplete tree may have hidden a private-mode marker; skip this sample.
+            if (truncated) return YandexPage(null, null, "tree_limit")
+            return parseYandexPage(packageName, nodes)
+        } finally { root.recycle() }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -125,6 +144,24 @@ class WebWatcher : AccessibilityService() {
             return
         }
 
+        if (packageName in YANDEX_PACKAGES) {
+            val page = try {
+                extractYandexPage(packageName!!)
+            } catch (_: Exception) {
+                // Nodes may become stale while the active window changes. Never log node text.
+                YandexPage(null, null, "unavailable")
+            }
+            // A missing address, editing, or a private marker ends the previous public session.
+            handleUrl(page.url, if (page.url != null) packageName else null)
+            page.title?.let { handleWindowTitle(it) }
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastYandexDiagnostic >= 60_000L) {
+                Log.i(TAG, "Yandex extraction: status=${page.status}, hasUrl=${page.url != null}, hasTitle=${page.title != null}")
+                lastYandexDiagnostic = now
+            }
+            return
+        }
+
         try {
             event.source?.let { source ->
                 try {
@@ -132,7 +169,7 @@ class WebWatcher : AccessibilityService() {
                     val newUrl = extractUrl(browser, event)
 
                     if (newUrl == null) {
-                        maybeDumpTree(browser)
+                        logMissingAddress()
                     } else {
                         handleUrl(newUrl, newBrowser = browser)
                     }
@@ -170,39 +207,19 @@ class WebWatcher : AccessibilityService() {
     private fun findWebView(info: AccessibilityNodeInfo): AccessibilityNodeInfo? =
         findNode(info) { it.className == "android.webkit.WebView" && it.text != null }
 
-    // Dumps the accessibility tree to logcat at debug level, rate-limited to once per minute
-    // per browser. Helps diagnose URL extraction failures when adding support for new browsers
-    // or browser versions that have changed their view hierarchy. Enable with:
-    //   adb shell setprop log.tag.WebWatcher DEBUG
-    private fun maybeDumpTree(packageName: String) {
-        if (!Log.isLoggable(TAG, Log.DEBUG)) return
-        val now = System.currentTimeMillis()
-        if (now - (lastDiagnosticDump[packageName] ?: 0L) < 60_000L) return
-        lastDiagnosticDump[packageName] = now
-        val root = rootInActiveWindow ?: return
-        Log.d(TAG, "URL extraction failed for $packageName — accessibility tree:")
-        try {
-            forEachNode(root) { node, depth ->
-                val id = node.viewIdResourceName ?: ""
-                val cd = node.contentDescription?.toString()?.take(120) ?: ""
-                val text = node.text?.toString()?.take(120) ?: ""
-                if (id.isNotEmpty() || cd.isNotEmpty() || text.isNotEmpty()) {
-                    Log.d(TAG, "${"  ".repeat(depth)}class=${node.className} id=$id cd=\"$cd\" text=\"$text\"")
-                }
-            }
-        } finally {
-            root.recycle()
-        }
+    private fun logMissingAddress() {
+        // Never dump accessibility text, addresses, or page contents into system logs.
+        Log.d(TAG, "Address unavailable for a supported browser")
     }
 
     private fun handleUrl(newUrl : String?, newBrowser: String?) {
-        newUrl?.let { Log.i(TAG, "Url: $it, browser: $newBrowser") }
+        newUrl?.let { Log.d(TAG, "Browser address extracted") }
         sessionTracker.handleUrl(newUrl, newBrowser)?.let { logBrowserEvent(it) }
     }
 
     private fun handleWindowTitle(newWindowTitle: String) {
         if (sessionTracker.handleWindowTitle(newWindowTitle)) {
-            Log.i(TAG, "Title: $newWindowTitle")
+            Log.d(TAG, "Browser title extracted")
         }
     }
 
@@ -214,7 +231,7 @@ class WebWatcher : AccessibilityService() {
             .put("audible", false) // TODO
             .put("incognito", false) // TODO
 
-        Log.i(TAG, "Registered event: $data")
+        Log.i(TAG, "Browser event queued: hasUrl=${session.url.isNotEmpty()}, hasTitle=${session.title.isNotEmpty()}")
         writer.execute {
             ri?.heartbeatHelper(bucket_id, session.start, session.duration.seconds.toDouble(), data, 1.0)
         }
@@ -234,6 +251,8 @@ class WebWatcher : AccessibilityService() {
 
         internal val KNOWN_BROWSER_PACKAGES = setOf(
             "com.android.chrome",
+            "com.yandex.searchapp",
+            "com.yandex.browser",
             "org.mozilla.firefox",
             "com.sec.android.app.sbrowser",
             "com.opera.browser",

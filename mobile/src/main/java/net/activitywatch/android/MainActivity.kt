@@ -334,7 +334,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
                 true
             }
             R.id.action_sync_settings -> {
-                startActivity(Intent(this, SyncSettingsActivity::class.java))
+                android.widget.Toast.makeText(this, "Синхронизация отключена в локальной сборке", android.widget.Toast.LENGTH_LONG).show()
                 true
             }
             else -> super.onOptionsItemSelected(item)
@@ -366,7 +366,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
                 startActivity(Intent(this, AuthSettingsActivity::class.java))
             }
             R.id.nav_sync_settings -> {
-                startActivity(Intent(this, SyncSettingsActivity::class.java))
+                android.widget.Toast.makeText(this, "Синхронизация отключена в локальной сборке", android.widget.Toast.LENGTH_LONG).show()
             }
             R.id.nav_share -> {
                 openDashboardInBrowser()

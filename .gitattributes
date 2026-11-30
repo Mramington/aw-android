@@ -1,0 +1,3 @@
+# Preserve upstream/generated content rather than rewriting its whitespace.
+local-patches/*.patch -whitespace
+mobile/src/main/assets/local-webui/** -whitespace

@@ -155,5 +155,8 @@ internal fun findNode(node: AccessibilityNodeInfo, predicate: (AccessibilityNode
 // Depth-first visit of `node` and every descendant. `node` itself is left for the caller to
 // recycle (they own that reference); every descendant is recycled once its own subtree has
 // been fully visited.
-internal fun forEachNode(node: AccessibilityNodeInfo, visit: (AccessibilityNodeInfo, Int) -> Unit) =
-    forEachNodeIn(node, AccessibilityNodeOps, logLimit, visit)
+internal fun forEachNode(
+    node: AccessibilityNodeInfo,
+    onLimit: (String) -> Unit = logLimit,
+    visit: (AccessibilityNodeInfo, Int) -> Unit,
+) = forEachNodeIn(node, AccessibilityNodeOps, onLimit, visit)

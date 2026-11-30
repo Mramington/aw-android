@@ -75,3 +75,15 @@ fastlane/Preview.html
 fastlane/screenshots
 fastlane/test_output
 fastlane/readme.md
+
+# Local-only signing, SDK configuration, generated builds and diagnostic material
+.env
+.env.*
+*.keystore
+keystore.properties
+.local-build/
+local.properties
+*.pem
+# Generated source maps may embed build-machine paths; sources and patch are published.
+mobile/src/main/assets/local-webui/**/*.map
+mobile/src/main/assets/local-webui/*.map
