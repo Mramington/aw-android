@@ -135,6 +135,14 @@
     "jvm_tests_passed": 50,
     "new_yandex_tests": 15,
     "yandex_device_validated": false,
-    "incognito_detection_device_validated": false
+    "incognito_detection_device_validated": false,
+    "yandex_on_device_test_executed": true,
+    "yandex_on_device_result": "failed",
+    "yandex_package_tested": "com.yandex.searchapp",
+    "yandex_version_tested": "26.111",
+    "normal_browser_events_stored": 0,
+    "test_address_visible_on_screen": true,
+    "test_address_present_in_full_accessibility_tree": false,
+    "configured_toolbar_ids_present_in_full_tree": false
   }
 }
